@@ -6,7 +6,7 @@ Time needed: about 10 minutes. You need a Jira Cloud site where you are a site a
 
 2. **Get a company-managed project.** Release gates on Jira transitions work only there. If you have none: Spaces > + > Kanban > Company-managed.
 
-3. **Add the release gate.** In the project: Space settings > Workflows > edit the workflow. Select the transition into **Done**, add a validator, choose **LineLedger release gate**, then publish the workflow.
+3. **Add the release gate.** In the project: Space settings > Workflows > **Edit workflow**. In the diagram, select the arrow into **Done** (labelled Any). Choose **Add Rule** > **LineLedger release gate** > Select > Add. Then choose **Update workflow**.
 
 4. **Load the sample.** Apps > LineLedger board > Load sample data > choose the project. It creates one deviation (500 units of a substitute bolt) and three changes that use 200, 200 and 150. It releases the first two through the gate.
 
