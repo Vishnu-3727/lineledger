@@ -12,6 +12,7 @@
 [![MCP](https://img.shields.io/badge/MCP-3%20tools-3d3a4b?style=flat-square)](#use-it-from-another-ai-tool-mcp)
 [![Teamwork Graph](https://img.shields.io/badge/Teamwork%20Graph-related%20work-3d3a4b?style=flat-square)](#how-it-works)
 [![Tests](https://img.shields.io/badge/tests-28%20passing-4a6b5a?style=flat-square)](test/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3d3a4b?style=flat-square)](LICENSE)
 
 *Built for Codegeist 2026: Apps for Specialized Industries (manufacturing)*
 
@@ -158,3 +159,7 @@ test/                      Rules and backend tests
 - **Company-managed projects only**, on the workflow arrows where an admin has added the gate.
 
 The full list is in [docs/JUDGES.md](docs/JUDGES.md#known-limits).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
