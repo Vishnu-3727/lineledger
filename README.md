@@ -67,20 +67,16 @@ The full walkthrough takes about 10 minutes and covers the agent, sign-off and M
 ## How it works
 
 ```mermaid
-flowchart TD
-    A[Someone moves a change to Done] --> B{Linked to a<br/>deviation?}
-    B -->|no| OK[Released]
-    B -->|yes| C{Signed?}
-    C -->|no| X[Blocked, with the reason]
-    C -->|yes| D{Still in date?}
-    D -->|no| X
-    D -->|yes| E{Enough units left?}
-    E -->|no| X
-    E -->|yes| OK
-    X -.->|on request| F[Rovo agent drafts<br/>an extension request]
-    F -.-> G[A person raises the limit<br/>and signs again]
+flowchart LR
+    A[Move a change<br/>to Done] --> B{"Linked deviation:<br/>signed, in date,<br/>enough units?"}
+    B -->|all yes| OK[Released]
+    B -->|any no| X[Blocked,<br/>with the reason]
+    X -.-> F[Rovo agent drafts<br/>a request]
+    F -.-> G[A person raises the<br/>limit and signs]
     G -.-> A
 ```
+
+A change with no linked deviation is released as normal.
 
 - **The gate** is a Jira workflow validator. It uses fixed rules and no AI.
 - **Usage is never stored.** It is worked out from the released changes each time, so there is no counter to drift. If a change's status cannot be read, its units count as used.
