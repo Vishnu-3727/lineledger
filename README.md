@@ -66,14 +66,9 @@ The full walkthrough takes about 10 minutes and covers the agent, sign-off and M
 
 ## How it works
 
-```mermaid
-flowchart TD
-    A[Someone moves a change to Done] --> B[Signed? In date? Enough units left?]
-    B -->|all yes| OK[Released]
-    B -->|any no| X[Blocked, with the reason]
-    X -.-> F[Rovo agent drafts a request]
-    F -.-> G[A person raises the limit and signs]
-```
+<img src="docs/images/gate.png" width="860" alt="The gate asks three questions: is the deviation signed, is it still in date, are there enough units left. All yes: released. Any no: blocked.">
+
+When a change is blocked, the Rovo agent can draft a request for more units. A person then raises the limit and signs again.
 
 A change with no linked deviation is released as normal.
 
