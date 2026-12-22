@@ -1,0 +1,143 @@
+app:
+  id: ari:cloud:ecosystem::app/474adc7a-4a83-4e9e-a54b-3756cc8ecee8
+  runtime:
+    name: nodejs24.x
+  rovo:
+    tag: lineledg
+    description: Track substitute-part deviation limits and block releases that exceed them
+    keywords:
+      - lineledg
+      - deviation
+      - release
+
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - read:jira-user
+    - write:jira-work
+    - read:graph:issue:jira
+    - read:graph:user:atlassian
+
+resources:
+  - key: panel
+    path: src/frontend/panel.jsx
+  - key: board
+    path: src/frontend/board.jsx
+  - key: agent
+    path: src
+
+modules:
+  jira:issuePanel:
+    - key: lineledger-panel
+      resource: panel
+      resolver:
+        function: panel-resolver
+      render: native
+      title: LineLedger
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: lineledger-board
+      resource: board
+      resolver:
+        function: board-resolver
+      render: native
+      title: LineLedger board
+  jira:workflowValidator:
+    - key: release-gate
+      name: LineLedger release gate
+      description: Blocks the transition when the linked deviation is unsigned, expired or has too few units left.
+      function: validate
+      projectTypes:
+        - company-managed
+  action:
+    - key: get-deviation-status
+      name: Get deviation status
+      function: get-deviation-status-fn
+      actionVerb: GET
+      description: Report the deviation limit, usage, expiry, signer, linked changes
+        and related work for an issue.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key of the deviation or linked change.
+    - key: check-release
+      name: Check release
+      function: check-release-fn
+      actionVerb: GET
+      description: Evaluate whether a linked change can be released under its
+        deviation and return related work.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key of the change to check.
+    - key: draft-extension-request
+      name: Draft extension request
+      function: draft-extension-fn
+      actionVerb: CREATE
+      description: Create an extension request issue for a deviation. A person must
+        approve it and it changes no limit.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: Jira issue key of the deviation to extend.
+        extraUnits:
+          title: Extra units
+          type: integer
+          required: true
+          description: Additional units requested.
+        reason:
+          title: Reason
+          type: string
+          required: true
+          description: Why the extension is needed.
+  rovo:agent:
+    - key: lineledger-agent
+      name: LineLedger
+      description: Answers questions about deviation limits, usage and release eligibility.
+      prompt: resource:agent;agent-prompt.txt
+      conversationStarters:
+        - What is the status of this deviation?
+        - Can this change be released?
+        - Draft an extension request for this deviation.
+      actions:
+        - get-deviation-status
+        - check-release
+        - draft-extension-request
+      skills:
+        - deviation-review
+  rovo:skill:
+    - key: deviation-review
+      source:
+        dir: skills/deviation-review
+      dependencies:
+        tools:
+          - get-deviation-status
+          - check-release
+          - draft-extension-request
+  rovo:mcp:
+    - key: lineledger-mcp
+      name: LineLedger MCP
+      tools:
+        - get-deviation-status
+        - check-release
+        - draft-extension-request
+  function:
+    - key: panel-resolver
+      handler: index.resolver
+    - key: board-resolver
+      handler: index.resolver
+    - key: validate
+      handler: index.validate
+    - key: get-deviation-status-fn
+      handler: index.getDeviationStatus
+    - key: check-release-fn
+      handler: index.checkRelease
+    - key: draft-extension-fn
+      handler: index.draftExtension
