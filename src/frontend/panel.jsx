@@ -79,7 +79,7 @@ function GateLine({ gate }) {
   if (!gate || !gate.at) {
     return (
       <SectionMessage appearance="warning" title="Not protected yet: the release gate has never run in this project">
-        <Text>A Jira admin must add the LineLedger release gate validator to the release transition.</Text>
+        <Text>A Jira admin must add the LineLedger release gate rule to the arrow into Done. Steps are on the LineLedger board under Apps.</Text>
       </SectionMessage>
     );
   }
@@ -91,13 +91,15 @@ function GateLine({ gate }) {
 function DeviationBlock({ dev, usage, changeUnits }) {
   const used = usage?.used ?? 0;
   const remaining = usage?.remaining ?? Math.max(0, dev.maxUnits - used);
+  const left = Math.max(0, remaining);
+  const over = remaining < 0 ? -remaining : 0;
   const value = dev.maxUnits > 0 ? Math.min(1, Math.max(0, used / dev.maxUnits)) : 0;
   return (
     <Stack space="space.075">
       <Text>{dev.issueKey ? <Link href={`/browse/${dev.issueKey}`}>{dev.issueKey}</Link> : ''} {dev.part}</Text>
       <ProgressBar value={value} ariaLabel="Units used" />
       <Text>
-        <Strong>{used}</Strong> of {dev.maxUnits} units used, {remaining} left.
+        <Strong>{used}</Strong> of {dev.maxUnits} units used, {left} left{over > 0 ? `, ${over} over the limit` : ''}.
         {changeUnits != null ? <> This change needs <Strong>{changeUnits}</Strong>.</> : ''}
       </Text>
     </Stack>
@@ -188,7 +190,7 @@ function DeviationForm({ dev, onSaved, onCancel }) {
             <Label labelFor={getFieldId('part')}>Substitute part</Label>
             <Textfield {...register('part', {
               required: 'Enter the substitute part.',
-              maxLength: 120,
+              maxLength: { value: 120, message: 'Substitute part must be 120 characters or fewer.' },
               validate: (v) => String(v).trim().length > 0 || 'Enter the substitute part.'
             })} />
             {errors.part && <ErrorMessage>{errors.part.message}</ErrorMessage>}
@@ -207,6 +209,7 @@ function DeviationForm({ dev, onSaved, onCancel }) {
               validate: (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) || 'Choose a valid date.'
             })} />
             {errors.expiresOn && <ErrorMessage>{errors.expiresOn.message}</ErrorMessage>}
+            <HelperMessage>Valid through the end of this day, UTC time.</HelperMessage>
 
             <UserPicker
               label="Approver"
@@ -435,6 +438,7 @@ function ExtensionForm({ shortfall, onCreated }) {
 
 function NoRoleView({ data, refresh }) {
   const [mode, setMode] = useState(null);
+  const done = Boolean(data.issue?.done);
   return (
     <Stack space="space.200">
       <Heading size="medium">Set up LineLedger for {data.issue?.key}</Heading>
@@ -447,12 +451,14 @@ function NoRoleView({ data, refresh }) {
             <Button appearance={mode === 'deviation' ? 'primary' : 'default'} onClick={() => setMode('deviation')}>
               Set up a deviation
             </Button>
-            <Button appearance={mode === 'change' ? 'primary' : 'default'} onClick={() => setMode('change')}>
-              Link this change to a deviation
-            </Button>
+            {!done && (
+              <Button appearance={mode === 'change' ? 'primary' : 'default'} onClick={() => setMode('change')}>
+                Link this change to a deviation
+              </Button>
+            )}
           </Inline>
           {mode === 'deviation' && <DeviationForm onSaved={refresh} />}
-          {mode === 'change' && <LinkChangeForm onSaved={refresh} />}
+          {!done && mode === 'change' && <LinkChangeForm onSaved={refresh} />}
         </Stack>
       )}
       <GateLine gate={data.gate} />
@@ -460,7 +466,7 @@ function NoRoleView({ data, refresh }) {
   );
 }
 
-function DeviationView({ data, refresh }) {
+function DeviationView({ data, refresh, loading }) {
   const { dev, usage, changes, canEdit, me } = data;
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -471,10 +477,15 @@ function DeviationView({ data, refresh }) {
     setBusy(true);
     setError(null);
     try {
-      await call('signDeviation');
+      await call('signDeviation', {
+        part: dev.part,
+        maxUnits: dev.maxUnits,
+        expiresOn: dev.expiresOn
+      });
       refresh();
     } catch (e) {
       setError(e.message || 'Could not sign off this deviation.');
+      refresh();
     } finally {
       setBusy(false);
     }
@@ -485,10 +496,10 @@ function DeviationView({ data, refresh }) {
       <Heading size="medium">Deviation {dev.issueKey}</Heading>
       <DeviationBlock dev={dev} usage={usage} />
       <FactsGrid dev={dev} />
-      {(isApprover || (canEdit && !editing)) && (
+      {!editing && (isApprover || canEdit) && (
         <Inline space="space.100" alignInline="start">
-          {isApprover && <LoadingButton appearance="primary" isLoading={busy} onClick={sign}>Sign off</LoadingButton>}
-          {canEdit && !editing && <Button onClick={() => setEditing(true)}>Edit deviation</Button>}
+          {isApprover && <LoadingButton appearance="primary" isLoading={busy} isDisabled={loading} onClick={sign}>Sign off</LoadingButton>}
+          {canEdit && <Button isDisabled={loading} onClick={() => setEditing(true)}>Edit deviation</Button>}
         </Inline>
       )}
       {error && <ErrorMessage>{error}</ErrorMessage>}
@@ -511,16 +522,12 @@ function DeviationView({ data, refresh }) {
   );
 }
 
-function ChangeView({ data, refresh }) {
+function ChangeView({ data, refresh, loading }) {
   const { dev, evaluation, usage, context, canEdit } = data;
   const [busy, setBusy] = useState(false);
   const [editingUnits, setEditingUnits] = useState(false);
   const [error, setError] = useState(null);
-  const allowed = Boolean(evaluation?.allowed);
   const done = Boolean(data.issue?.done);
-  const shortfall = evaluation?.code === 'OVER_LIMIT'
-    ? Math.max(0, (evaluation.units ?? 0) - (evaluation.remaining ?? 0))
-    : 0;
 
   const unlink = async () => {
     setBusy(true);
@@ -534,6 +541,29 @@ function ChangeView({ data, refresh }) {
       setBusy(false);
     }
   };
+
+  if (data.restricted) {
+    return (
+      <Stack space="space.200">
+        <SectionMessage appearance="information" title="Deviation hidden">
+          <Text>This change is linked to a deviation that you cannot view or that was deleted. The release gate still checks it.</Text>
+        </SectionMessage>
+        <RelatedWork context={context} />
+        {canEdit && !done && (
+          <Inline alignInline="start">
+            <LoadingButton isLoading={busy} isDisabled={loading} onClick={unlink}>Unlink</LoadingButton>
+          </Inline>
+        )}
+        {error && <ErrorMessage>{error}</ErrorMessage>}
+        <GateLine gate={data.gate} />
+      </Stack>
+    );
+  }
+
+  const allowed = Boolean(evaluation?.allowed);
+  const shortfall = evaluation?.code === 'OVER_LIMIT'
+    ? Math.max(0, (evaluation.units ?? 0) - (evaluation.remaining ?? 0))
+    : 0;
 
   return (
     <Stack space="space.200">
@@ -568,8 +598,8 @@ function ChangeView({ data, refresh }) {
           />
         ) : (
           <Inline space="space.100" alignInline="start">
-            <Button onClick={() => setEditingUnits(true)}>Edit units</Button>
-            <LoadingButton isLoading={busy} onClick={unlink}>Unlink</LoadingButton>
+            <Button isDisabled={loading} onClick={() => setEditingUnits(true)}>Edit units</Button>
+            <LoadingButton isLoading={busy} isDisabled={loading} onClick={unlink}>Unlink</LoadingButton>
           </Inline>
         )
       )}
@@ -620,9 +650,14 @@ function App() {
   }
   return (
     <Stack space="space.200">
-      {error && <ErrorMessage>{error}</ErrorMessage>}
-      {data.role === 'deviation' && <DeviationView data={data} refresh={refresh} />}
-      {data.role === 'change' && <ChangeView data={data} refresh={refresh} />}
+      {error && (
+        <Inline space="space.100" alignBlock="center">
+          <ErrorMessage>{error}</ErrorMessage>
+          <Button onClick={refresh}>Retry</Button>
+        </Inline>
+      )}
+      {data.role === 'deviation' && <DeviationView data={data} refresh={refresh} loading={loading} />}
+      {data.role === 'change' && <ChangeView data={data} refresh={refresh} loading={loading} />}
       {data.role !== 'deviation' && data.role !== 'change' && <NoRoleView data={data} refresh={refresh} />}
     </Stack>
   );

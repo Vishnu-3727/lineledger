@@ -5,6 +5,7 @@
 **Category:** Apps for Specialized Industries (manufacturing)
 **Bonuses claimed:** Agents, MCP, Teamwork Graph
 **App ID:** 474adc7a-4a83-4e9e-a54b-3756cc8ecee8
+**Code:** https://github.com/Vishnu-3727/lineledger
 
 ## Inspiration
 When a factory runs short of a part, quality signs a deviation: use this substitute, for this many units, until this date. The approval is recorded. The counting usually is not. Work carries on past the limit, and the overrun turns up in an audit or a recall.
@@ -13,9 +14,9 @@ When a factory runs short of a part, quality signs a deviation: use this substit
 LineLedger treats a deviation as something that gets used up.
 - A deviation is a Jira issue with a unit limit, an expiry date and a named approver.
 - Changes link to it and state how many units they use.
-- A release gate on the workflow blocks the move to Done if the deviation is unsigned, expired or short of units. It says how many are missing and who signed the limit.
+- Once an admin adds the release gate to a company-managed workflow, it blocks the move to Done if the linked deviation is unsigned, expired or short of units, and says why.
 - Editing the limit, date, part or approver cancels the sign-off.
-- A Rovo agent explains the status and drafts an extension request. A person must confirm it, and it never changes the limit.
+- A Rovo agent explains the status and, when asked, drafts an extension request that Rovo creates only after you confirm. It never changes the limit.
 
 ## How I built it
 Forge, UI Kit and Forge storage, and it runs entirely on Atlassian.
@@ -33,13 +34,13 @@ I used AI coding tools to write much of the code, and tested the rules on a live
 - Deciding what AI must not do. It explains and drafts. It never decides a release.
 
 ## Accomplishments
-Tested live: exactly at the limit passes. One unit over, expired, or edited after signing is blocked. The REST API and bulk edit cannot get around it, and a crashed or timed-out gate fails closed.
+Tested live: exactly at the limit passes. One unit over, expired, or edited after signing is blocked. Moving the issue through the REST API or a bulk edit hits the same gate, and if the gate crashes or times out, the release is blocked.
 
 ## What I learned
 An approval is only useful if something checks it at the moment of use.
 
 ## What's next
-Locking for releases that happen at the same moment, a full audit history, Confluence evidence, and an ERP connector so real consumption feeds the count.
+Locking for releases that happen at the same moment, a full audit history, Confluence evidence, and a connector to the factory's stock and planning system (ERP) so real consumption feeds the count.
 
 ## Known limits
-See the testing instructions. They are listed there in full.
+The main ones: anyone who can edit the deviation can change the approver, anyone who can edit a change can change its units or unlink it, and two releases at the same moment can both pass. The full list is in docs/JUDGES.md.

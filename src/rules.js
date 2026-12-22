@@ -61,7 +61,7 @@ export function evaluate({ dev, changeId: rawId, statuses, today: todayStr }) {
     return {
       allowed: false,
       code: 'OVER_LIMIT',
-      message: `This change needs ${units} units, but only ${remaining} are left on ${dev.issueKey}. ${signerName} signed off the limit of ${dev.maxUnits}.`,
+      message: `This change needs ${units} units, but only ${Math.max(0, remaining)} are left on ${dev.issueKey}. ${signerName} signed off the limit of ${dev.maxUnits}.`,
       used,
       remaining,
       units,

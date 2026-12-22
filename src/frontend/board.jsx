@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import ForgeReconciler, {
   Button,
   DynamicTable,
@@ -67,13 +67,16 @@ function normalize(dev, index) {
   const usage = dev.usage || {};
   const used = usage.used ?? 0;
   const maxUnits = dev.maxUnits ?? 0;
+  const remaining = usage.remaining ?? Math.max(0, maxUnits - used);
   return {
     key: dev.issueId || String(index),
     issueKey: dev.issueKey || '',
     part: dev.part || '',
     maxUnits,
     used,
-    remaining: usage.remaining ?? Math.max(0, maxUnits - used),
+    remaining,
+    left: Math.max(0, remaining),
+    over: remaining < 0 ? -remaining : 0,
     expiresOn: dev.expiresOn || '',
     approver: dev.approver || null,
     signed: dev.signed || null,
@@ -116,7 +119,9 @@ function DeviationTable({ items }) {
         },
         {
           key: 'left',
-          content: <Text><Strong>{d.remaining}</Strong> left</Text>
+          content: d.over > 0
+            ? <Text><Strong>{d.left}</Strong> left, {d.over} over the limit</Text>
+            : <Text><Strong>{d.left}</Strong> left</Text>
         },
         { key: 'expires', content: formatDate(d.expiresOn) },
         { key: 'approver', content: personName(d.approver) },
@@ -160,8 +165,20 @@ function SampleData({ projects, result, onResult, onLoaded }) {
   const [project, setProject] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const timerRef = useRef(null);
+  const mountedRef = useRef(true);
   const options = (projects || []).map((p) => ({ label: `${p.key} - ${p.name}`, value: p.id }));
   const warnings = result?.warnings || [];
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   const load = async () => {
     setBusy(true);
@@ -170,7 +187,12 @@ function SampleData({ projects, result, onResult, onLoaded }) {
     try {
       const res = await call('loadSample', { projectId: project.value });
       onResult(res || {});
-      setTimeout(onLoaded, 2000);
+      if (mountedRef.current) {
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+        }
+        timerRef.current = setTimeout(onLoaded, 2000);
+      }
     } catch (e) {
       setError(e.message || 'Could not load sample data.');
     } finally {
@@ -227,10 +249,10 @@ function GateSetup() {
       <Heading size="small">Set up the release gate</Heading>
       <Text>Works in company-managed projects.</Text>
       <List type="ordered">
-        <ListItem>Edit the workflow used for releases.</ListItem>
-        <ListItem>Open the transition to the released status.</ListItem>
-        <ListItem>Add a validator and choose LineLedger release gate.</ListItem>
-        <ListItem>Publish the workflow.</ListItem>
+        <ListItem>Open Space settings, then Workflows, then Edit workflow.</ListItem>
+        <ListItem>Select the arrow into Done, labelled Any.</ListItem>
+        <ListItem>Choose Add Rule, then LineLedger release gate, then Select, then Add.</ListItem>
+        <ListItem>Choose Update workflow.</ListItem>
       </List>
       <Heading size="small">Show the panel on every issue</Heading>
       <Text>Open any issue, choose Apps below the title, then LineLedger. In the panel menu choose Show for all work items.</Text>
@@ -251,19 +273,25 @@ function App() {
     let active = true;
     setLoading(true);
     setError(null);
-    Promise.all([call('listDeviations'), call('listProjects')])
-      .then(([devs, projs]) => {
-        if (active) {
-          setDeviations(devs?.deviations || []);
-          setProjects(projs?.projects || []);
-          setLoading(false);
+    Promise.allSettled([call('listDeviations'), call('listProjects')])
+      .then(([devsRes, projsRes]) => {
+        if (!active) {
+          return;
         }
-      })
-      .catch((e) => {
-        if (active) {
-          setError(e.message || 'Could not load LineLedger.');
-          setLoading(false);
+        if (devsRes.status === 'fulfilled') {
+          setDeviations(devsRes.value?.deviations || []);
         }
+        if (projsRes.status === 'fulfilled') {
+          setProjects(projsRes.value?.projects || []);
+        } else {
+          setProjects([]);
+        }
+        if (devsRes.status === 'rejected') {
+          setError(devsRes.reason?.message || 'Could not load LineLedger.');
+        } else if (projsRes.status === 'rejected') {
+          setError(projsRes.reason?.message || 'Could not load projects.');
+        }
+        setLoading(false);
       });
     return () => { active = false; };
   }, [reload]);
@@ -293,7 +321,12 @@ function App() {
 
   return (
     <Stack space="space.300">
-      {error && <ErrorMessage>{error}</ErrorMessage>}
+      {error && (
+        <Inline space="space.100" alignBlock="center">
+          <ErrorMessage>{error}</ErrorMessage>
+          <Button onClick={refresh}>Retry</Button>
+        </Inline>
+      )}
       <DeviationTable items={list} />
       {list.length > 0 ? (
         <Stack space="space.300">

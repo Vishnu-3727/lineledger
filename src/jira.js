@@ -20,6 +20,9 @@ query lineledger_relatedWork($id: ID!) {
 `;
 
 export async function fetchIssue(issueIdOrKey) {
+  if (!issueIdOrKey || (typeof issueIdOrKey === 'string' && !issueIdOrKey.trim())) {
+    throw new Error('An issue key is required, for example ABC-123');
+  }
   const res = await api
     .asUser()
     .requestJira(route`/rest/api/3/issue/${issueIdOrKey}?fields=summary,status,assignee,project`);
@@ -45,7 +48,7 @@ export async function canEditIssue(issueId) {
   const res = await api
     .asUser()
     .requestJira(route`/rest/api/3/mypermissions?issueId=${issueId}&permissions=EDIT_ISSUES`);
-  if (!res.ok) return false;
+  if (!res.ok) throw new Error(`Failed to check edit permission (${res.status})`);
   const data = await res.json();
   return Boolean(data?.permissions?.EDIT_ISSUES?.havePermission);
 }
@@ -60,6 +63,15 @@ export async function getMyself() {
   if (!res.ok) throw new Error(`Failed to fetch current user (${res.status})`);
   const data = await res.json();
   return { accountId: data.accountId, name: data.displayName || data.accountId };
+}
+
+export async function getUserName(accountId) {
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/user?accountId=${accountId}`);
+  if (!res.ok) throw new Error('Choose an approver who can be found in Jira');
+  const data = await res.json();
+  return data.displayName || accountId;
 }
 
 export async function fetchStatuses(issueIds) {
@@ -100,7 +112,8 @@ export async function fetchChangeDetails(changes, statuses) {
           assignee: issue.assignee,
           restricted: false,
         };
-      } catch {
+      } catch (err) {
+        if (err?.message !== 'You cannot view this issue') throw err;
         return {
           issueId: c.issueId,
           issueKey: null,
@@ -116,12 +129,20 @@ export async function fetchChangeDetails(changes, statuses) {
 }
 
 export async function listCreateProjects() {
-  const res = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/project/search?action=create&maxResults=50`);
-  if (!res.ok) throw new Error(`Failed to list projects (${res.status})`);
-  const data = await res.json();
-  return (data.values || []).map((p) => ({ id: p.id, key: p.key, name: p.name }));
+  const projects = [];
+  let startAt = 0;
+  while (true) {
+    const res = await api
+      .asUser()
+      .requestJira(route`/rest/api/3/project/search?action=create&maxResults=50&startAt=${startAt}`);
+    if (!res.ok) throw new Error(`Failed to list projects (${res.status})`);
+    const data = await res.json();
+    const values = data.values || [];
+    projects.push(...values.map((p) => ({ id: p.id, key: p.key, name: p.name })));
+    if (data.isLast || values.length === 0) break;
+    startAt += values.length;
+  }
+  return projects;
 }
 
 // Prefer Task; otherwise a standard type, so samples are not created as epics.

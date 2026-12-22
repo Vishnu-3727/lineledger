@@ -23,6 +23,7 @@ import {
   canEditIssue,
   requireEdit,
   getMyself,
+  getUserName,
   fetchStatuses,
   fetchChangeDetails,
   listCreateProjects,
@@ -137,7 +138,31 @@ r.define(
       const link = await getChange(issue.id);
       if (link) {
         dev = (await getDev(link.devId)) || null;
-        if (dev) role = 'change';
+        if (dev) {
+          role = 'change';
+          try {
+            await fetchIssue(dev.issueId);
+          } catch (err) {
+            if (err?.message === 'You cannot view this issue') {
+              const gate = (await getGate(issue.projectKey)) ?? null;
+              const graph = await graphContext(context?.cloudId, issue.id);
+              return {
+                issue: { id: issue.id, key: issue.key, projectKey: issue.projectKey, done: issue.done },
+                me: accountId,
+                canEdit,
+                role: 'change',
+                restricted: true,
+                dev: null,
+                usage: null,
+                evaluation: null,
+                changes: [],
+                gate: gate ? { at: gate.at } : null,
+                context: graph,
+              };
+            }
+            throw err;
+          }
+        }
       }
     }
 
@@ -161,11 +186,12 @@ r.define(
       me: accountId,
       canEdit,
       role,
+      restricted: false,
       dev: stripChanges(dev),
       usage: usageInfo,
       evaluation,
       changes,
-      gate,
+      gate: gate ? { at: gate.at } : null,
       context: graph,
     };
   })
@@ -186,30 +212,44 @@ r.define(
     const validationError = validateDeviation(payload);
     if (validationError) return { error: validationError };
 
-    const me = await getMyself();
-    const editedBy = { accountId: accountId || me.accountId, name: me.name };
     const existing = await getDev(issue.id);
     const approver = {
       accountId: payload.approver.accountId.trim(),
-      name: typeof payload.approver.name === 'string' ? payload.approver.name.slice(0, 100) : '',
+      name: await getUserName(payload.approver.accountId.trim()),
     };
     const patch = {
       part: payload.part.trim(),
       maxUnits: Number(payload.maxUnits),
       expiresOn: payload.expiresOn,
       approver,
-      editedBy,
     };
 
-    const nextDev = existing
-      ? { ...applyEdit(existing, patch), editedBy }
-      : {
-          issueId: issue.id,
-          issueKey: issue.key,
-          ...patch,
-          signed: null,
-          changes: [],
-        };
+    let nextDev;
+    if (existing) {
+      const changed =
+        patch.part !== existing.part ||
+        patch.maxUnits !== existing.maxUnits ||
+        patch.expiresOn !== existing.expiresOn ||
+        patch.approver.accountId !== existing.approver?.accountId;
+      if (changed) {
+        const me = await getMyself();
+        const editedBy = { accountId: accountId || me.accountId, name: me.name };
+        nextDev = { ...applyEdit(existing, patch), editedBy };
+      } else {
+        nextDev = { ...applyEdit(existing, patch), editedBy: existing.editedBy };
+      }
+    } else {
+      const me = await getMyself();
+      const editedBy = { accountId: accountId || me.accountId, name: me.name };
+      nextDev = {
+        issueId: issue.id,
+        issueKey: issue.key,
+        ...patch,
+        editedBy,
+        signed: null,
+        changes: [],
+      };
+    }
 
     await setDev(nextDev);
     return { ok: true };
@@ -218,7 +258,7 @@ r.define(
 
 r.define(
   'signDeviation',
-  safe(async ({ context }) => {
+  safe(async ({ payload, context }) => {
     const issueId = context?.extension?.issue?.id;
     const accountId = getAccountId(context);
     const issue = await fetchIssue(issueId);
@@ -228,6 +268,16 @@ r.define(
     if (!dev) return { error: 'No deviation found on this issue' };
     if (!accountId || accountId !== dev.approver?.accountId) {
       return { error: 'Only the designated approver can sign this deviation' };
+    }
+    if (
+      !payload ||
+      payload.part !== dev.part ||
+      payload.maxUnits !== dev.maxUnits ||
+      payload.expiresOn !== dev.expiresOn
+    ) {
+      return {
+        error: 'This deviation changed after you opened it. Check the new values, then sign off again.',
+      };
     }
 
     const me = await getMyself();
@@ -314,8 +364,9 @@ r.define(
         try {
           const issue = await fetchIssue(dev.issueId);
           return { dev, projectKey: issue.projectKey };
-        } catch {
-          return null;
+        } catch (err) {
+          if (err?.message === 'You cannot view this issue') return null;
+          throw err;
         }
       })
     );
@@ -334,7 +385,7 @@ r.define(
         ...stripChanges(dev),
         projectKey,
         usage: usage(dev, statuses),
-        gate: gateCache[projectKey],
+        gate: gateCache[projectKey] ? { at: gateCache[projectKey].at } : null,
       });
     }
 
@@ -434,7 +485,15 @@ export async function validate(payload) {
       return { result: false, errorMessage: 'Linked deviation record could not be found.' };
     }
 
-    const statuses = await fetchStatuses(dev.changes.map((c) => c.issueId));
+    const statusIds = [dev.issueId, ...dev.changes.map((c) => c.issueId)];
+    const statuses = await fetchStatuses(statusIds);
+    if (!Object.prototype.hasOwnProperty.call(statuses, dev.issueId)) {
+      await recordGate(issue, false, 'DEVIATION_MISSING');
+      return {
+        result: false,
+        errorMessage: `The deviation issue ${dev.issueKey} was deleted or cannot be read, so this release was blocked.`,
+      };
+    }
     const ev = evaluate({ dev, changeId: issue.id, statuses, today: today() });
 
     await recordGate(issue, ev.allowed, ev.code);
@@ -488,7 +547,27 @@ export async function checkRelease(payload, context) {
     const dev = await getDev(link.devId);
     if (!dev) return { error: 'Linked deviation record could not be found.' };
 
-    const statuses = await fetchStatuses(dev.changes.map((c) => c.issueId));
+    try {
+      await fetchIssue(dev.issueId);
+    } catch (err) {
+      if (err?.message === 'You cannot view this issue') {
+        return {
+          allowed: false,
+          code: 'DEVIATION_MISSING',
+          message: `The deviation issue ${dev.issueKey} was deleted or cannot be read, so this release was blocked.`,
+        };
+      }
+      throw err;
+    }
+    const statusIds = [dev.issueId, ...dev.changes.map((c) => c.issueId)];
+    const statuses = await fetchStatuses(statusIds);
+    if (!Object.prototype.hasOwnProperty.call(statuses, dev.issueId)) {
+      return {
+        allowed: false,
+        code: 'DEVIATION_MISSING',
+        message: `The deviation issue ${dev.issueKey} was deleted or cannot be read, so this release was blocked.`,
+      };
+    }
     const ev = evaluate({ dev, changeId: issue.id, statuses, today: today() });
     const cloudId = context?.cloudId || payload?.context?.cloudId;
     const relatedWork = await graphContext(cloudId, issue.id);
