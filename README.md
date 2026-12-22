@@ -67,13 +67,12 @@ The full walkthrough takes about 10 minutes and covers the agent, sign-off and M
 ## How it works
 
 ```mermaid
-flowchart LR
-    A[Move a change<br/>to Done] --> B{"Linked deviation:<br/>signed, in date,<br/>enough units?"}
+flowchart TD
+    A[Someone moves a change to Done] --> B[Signed? In date? Enough units left?]
     B -->|all yes| OK[Released]
-    B -->|any no| X[Blocked,<br/>with the reason]
-    X -.-> F[Rovo agent drafts<br/>a request]
-    F -.-> G[A person raises the<br/>limit and signs]
-    G -.-> A
+    B -->|any no| X[Blocked, with the reason]
+    X -.-> F[Rovo agent drafts a request]
+    F -.-> G[A person raises the limit and signs]
 ```
 
 A change with no linked deviation is released as normal.
